@@ -166,20 +166,71 @@ class TitanBot extends Client {
     });
 
     app.get('/ready', (req, res) => {
-      const dbStatus = this.db?.getStatus?.() || { isDegraded: true };
-      const isReady = this.isReady() && !dbStatus.isDegraded;
+      res.set('Cache-Control', 'no-store');
 
-      if (isReady) {
-        return res.status(200).json({
-          ready: true,
-          message: 'Bot is ready'
+      try {
+        const dbStatus = this.db?.getStatus?.() || {
+          initialized: false,
+          connectionType: 'none',
+          isDegraded: true,
+          isAvailable: false,
+          degradedReason: 'DATABASE_NOT_INITIALIZED'
+        };
+        const discordReady = this.isReady();
+
+        if (discordReady && !dbStatus.isDegraded) {
+          return res.status(200).json({
+            ready: true,
+            message: 'Bot is ready',
+            database: {
+              connected: dbStatus.connectionType !== 'none',
+              degraded: dbStatus.isDegraded,
+              type: dbStatus.connectionType
+            }
+          });
+        }
+
+        const reasonCode = !discordReady
+          ? 'DISCORD_NOT_READY'
+          : (dbStatus.degradedReason || 'DATABASE_DEGRADED');
+        const reasonMessage = !discordReady
+          ? 'Bot not ready'
+          : 'Database degraded';
+
+        logger.warn('Readiness probe reported not ready', {
+          event: 'readiness.not_ready',
+          errorCode: reasonCode,
+          discordReady,
+          databaseDegraded: dbStatus.isDegraded,
+          databaseConnectionType: dbStatus.connectionType,
+          degradedReason: dbStatus.degradedReason || null
+        });
+
+        return res.status(503).json({
+          ready: false,
+          reason: reasonMessage,
+          code: reasonCode,
+          database: {
+            connected: dbStatus.connectionType !== 'none',
+            degraded: dbStatus.isDegraded,
+            type: dbStatus.connectionType,
+            degradedReason: dbStatus.degradedReason || null
+          }
+        });
+      } catch (error) {
+        logger.error('Readiness probe failed unexpectedly', {
+          event: 'readiness.error',
+          errorCode: error?.code || 'READINESS_CHECK_FAILED',
+          error: error?.message,
+          stack: error?.stack
+        });
+
+        return res.status(500).json({
+          ready: false,
+          reason: 'Readiness check failed',
+          code: 'READINESS_CHECK_FAILED'
         });
       }
-
-      res.status(503).json({
-        ready: false,
-        reason: !this.isReady() ? 'Bot not Ready' : 'Database degraded'
-      });
     });
 
     app.get('/', (req, res) => {
